@@ -31,9 +31,13 @@ do_install:append () {
         if [ ! -f "$kerneldir/dtb/overlays.txt" ]; then
             echo "fdt_overlays=$(echo $ostree_overlays)" > "${DEPLOY_DIR_IMAGE}/overlays.txt"
             install -m 0644 ${DEPLOY_DIR_IMAGE}/overlays.txt $kerneldir/dtb
-        elif [ -n "$ostree_overlays" ]; then
-            bbwarn "overlays.txt already exists in the boot filesystem. Appending kernel overlays listed in OSTREE_DEVICETREE_OVERLAY_BOOT."
-            echo " $ostree_overlays" >> "$kerneldir/dtb/overlays.txt"
+        else
+            # Add each overlay once, on the fdt_overlays line: U-Boot imports overlays.txt as name=value
+            # lines, and applying an overlay twice fails
+            for dtbo in $ostree_overlays; do
+                sed -n 's/^fdt_overlays=//p' $kerneldir/dtb/overlays.txt | tr ' ' '\n' | grep -qxF "$dtbo" ||
+                    sed -i "s|^fdt_overlays=.*|& $dtbo|" $kerneldir/dtb/overlays.txt
+            done
         fi
 
     elif [ "${KERNEL_IMAGETYPE}" = "fitImage" ]; then
