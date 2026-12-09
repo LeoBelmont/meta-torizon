@@ -1,6 +1,7 @@
 PACKAGES:prepend = "ostree-devicetree-overlays "
 ALLOW_EMPTY:ostree-devicetree-overlays = "1"
-FILES:ostree-devicetree-overlays = "${nonarch_base_libdir}/modules/*/dtb/*.dtbo ${nonarch_base_libdir}/modules/*/dtb/overlays.txt"
+FILES:ostree-devicetree-overlays = "${nonarch_base_libdir}/modules/*/dtb/*.dtbo ${nonarch_base_libdir}/modules/*/dtb/overlays.txt \
+    ${nonarch_base_libdir}/modules/*/dtb/fit-overlays.txt"
 
 # Overlays in OSTREE_DEVICETREE to be applied during boot time
 OSTREE_DEVICETREE_OVERLAY_BOOT ?= ""
@@ -10,6 +11,13 @@ OSTREE_DEVICETREE_OVERLAY_BOOT ?= ""
 # If empty, overlays.txt lists only those in OSTREE_DEVICETREE_OVERLAY_BOOT, and FIT images install
 # ${DEPLOY_DIR_IMAGE}/overlays.txt if there is one.
 OSTREE_OVERLAYS_TXT ?= ""
+
+# Prefix of the overlay configurations in the FIT image, e.g. "freescale_" for conf-freescale_<overlay>:
+# with KERNEL_DTBVENDORED = "1", a configuration is named after the overlay's path in the kernel tree.
+# FIT images get it in dtb/fit-overlays.txt, which the boot script reads from the deployment it boots: on a
+# rollback, that script is the one of the newest deployment, and the FIT image of an older release has no
+# prefix. It is not in overlays.txt, which TorizonCore Builder rewrites with only the fdt_overlays line.
+OSTREE_FIT_OVERLAYS_PREFIX ?= "${@(d.getVar('KERNEL_DTB_PREFIX') or '').replace('/', '_') if d.getVar('KERNEL_DTBVENDORED') == '1' else ''}"
 
 # Signed builds (tdx-signed) boot a FIT image built by TDX_KERNEL_FIT_RECIPE, and only image recipes and
 # the boot script see KERNEL_IMAGETYPE = "fitImage": package that FIT image here too, not the plain kernel.
@@ -51,6 +59,10 @@ do_install:append () {
         if [ -e "$overlays_txt" ]; then
             install -d $kerneldir/dtb
             install -m 0644 "$overlays_txt" $kerneldir/dtb/overlays.txt
+        fi
+        if [ -n "${OSTREE_FIT_OVERLAYS_PREFIX}" ]; then
+            install -d $kerneldir/dtb
+            echo "fdt_overlays_prefix=${OSTREE_FIT_OVERLAYS_PREFIX}" > $kerneldir/dtb/fit-overlays.txt
         fi
     fi
 }
