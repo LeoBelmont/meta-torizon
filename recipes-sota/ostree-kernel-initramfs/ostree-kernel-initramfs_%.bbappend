@@ -5,45 +5,48 @@ FILES:ostree-devicetree-overlays = "${nonarch_base_libdir}/modules/*/dtb/*.dtbo 
 # Overlays in OSTREE_DEVICETREE to be applied during boot time
 OSTREE_DEVICETREE_OVERLAY_BOOT ?= ""
 
+# The overlays.txt a BSP recipe deploys, with the BSP's default boot overlays; add that recipe's do_deploy to
+# OSTREE_DTB_DEPENDS. The overlays in OSTREE_DEVICETREE_OVERLAY_BOOT are added to it, except for FIT images.
+# If empty, overlays.txt lists only those in OSTREE_DEVICETREE_OVERLAY_BOOT, and FIT images install
+# ${DEPLOY_DIR_IMAGE}/overlays.txt if there is one.
+OSTREE_OVERLAYS_TXT ?= ""
+
 do_install:append () {
     if [ ${@ oe.types.boolean('${OSTREE_DEPLOY_DEVICETREE}')} = True ]; then
+        # Overlays built during kernel compilation go in dtb/overlays/
         install -d $kerneldir/dtb/overlays
-        if [ -d "${DEPLOY_DIR_IMAGE}/overlays" ]; then
-            if [ ! -e ${DEPLOY_DIR_IMAGE}/overlays/none_deployed ]; then
-                install -m 0644 ${DEPLOY_DIR_IMAGE}/overlays/*.dtbo $kerneldir/dtb/overlays
-                install -m 0644 ${DEPLOY_DIR_IMAGE}/overlays.txt $kerneldir/dtb
-            fi
-        fi
-
-        ostree_overlays=""
         if [ -n "$(find "$kerneldir/dtb/" -maxdepth 1 -type f -name "*.dtbo" | head -n1)" ]; then
-            for dtbo in ${OSTREE_DEVICETREE_OVERLAY_BOOT}; do
-                if [ ! -e "$kerneldir/dtb/$dtbo" ]; then
-                    bbfatal "Could not find $dtbo. please make sure it's listed in OSTREE_DEVICETREE."
-                fi
-                ostree_overlays="$ostree_overlays $dtbo"
-            done
-
-            # Move overlays built during kernel compilation to the correct directory
             mv $kerneldir/dtb/*.dtbo $kerneldir/dtb/overlays/
         fi
 
-        if [ ! -f "$kerneldir/dtb/overlays.txt" ]; then
-            echo "fdt_overlays=$(echo $ostree_overlays)" > "${DEPLOY_DIR_IMAGE}/overlays.txt"
-            install -m 0644 ${DEPLOY_DIR_IMAGE}/overlays.txt $kerneldir/dtb
-        else
+        if [ -n "${OSTREE_OVERLAYS_TXT}" ]; then
+            install -m 0644 ${OSTREE_OVERLAYS_TXT} $kerneldir/dtb/overlays.txt
             # Add each overlay once, on the fdt_overlays line: U-Boot imports overlays.txt as name=value
             # lines, and applying an overlay twice fails
-            for dtbo in $ostree_overlays; do
+            for dtbo in ${OSTREE_DEVICETREE_OVERLAY_BOOT}; do
                 sed -n 's/^fdt_overlays=//p' $kerneldir/dtb/overlays.txt | tr ' ' '\n' | grep -qxF "$dtbo" ||
                     sed -i "s|^fdt_overlays=.*|& $dtbo|" $kerneldir/dtb/overlays.txt
             done
+        else
+            echo "fdt_overlays=$(echo ${OSTREE_DEVICETREE_OVERLAY_BOOT})" > "${DEPLOY_DIR_IMAGE}/overlays.txt"
+            install -m 0644 ${DEPLOY_DIR_IMAGE}/overlays.txt $kerneldir/dtb
         fi
 
+        # Fail the build, not the boot, when overlays.txt names an overlay the image does not ship
+        for dtbo in $(sed -n 's/^fdt_overlays=//p' "$kerneldir/dtb/overlays.txt"); do
+            if [ ! -e "$kerneldir/dtb/overlays/$dtbo" ]; then
+                bbfatal "$dtbo is in overlays.txt but not installed in dtb/overlays/: build it with the kernel (KERNEL_DEVICETREE) or list it in OSTREE_DEVICETREE."
+            fi
+        done
+
     elif [ "${KERNEL_IMAGETYPE}" = "fitImage" ]; then
-        if [ -e ${DEPLOY_DIR_IMAGE}/overlays.txt ]; then
+        overlays_txt="${OSTREE_OVERLAYS_TXT}"
+        if [ -z "$overlays_txt" ]; then
+            overlays_txt="${DEPLOY_DIR_IMAGE}/overlays.txt"
+        fi
+        if [ -e "$overlays_txt" ]; then
             install -d $kerneldir/dtb
-            install -m 0644 ${DEPLOY_DIR_IMAGE}/overlays.txt $kerneldir/dtb
+            install -m 0644 "$overlays_txt" $kerneldir/dtb/overlays.txt
         fi
     fi
 }
