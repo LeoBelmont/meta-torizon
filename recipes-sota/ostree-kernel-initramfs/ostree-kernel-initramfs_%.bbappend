@@ -64,8 +64,24 @@ do_install:append () {
             install -d $kerneldir/dtb
             echo "fdt_overlays_prefix=${OSTREE_FIT_OVERLAYS_PREFIX}" > $kerneldir/dtb/fit-overlays.txt
         fi
+
+        # Fail the build, not the boot, when overlays.txt names an overlay the FIT image has no
+        # configuration for: the boot script asks bootm for #conf-<prefix><overlay>, and U-Boot skips
+        # a configuration it does not find, so the overlay would silently not be applied
+        if [ -n "${OSTREE_FIT_OVERLAYS_PREFIX}" ] && [ -e $kerneldir/dtb/overlays.txt ]; then
+            fit_confs="$(fdtget -l $kerneldir/vmlinuz /configurations)" ||
+                bbfatal "Cannot list the configurations of the FIT image $kerneldir/vmlinuz."
+            for dtbo in $(sed -n 's/^fdt_overlays=//p' $kerneldir/dtb/overlays.txt); do
+                if ! printf '%s\n' "$fit_confs" | grep -qxF "conf-${OSTREE_FIT_OVERLAYS_PREFIX}$dtbo"; then
+                    bbfatal "$dtbo is in overlays.txt, but the FIT image has no configuration conf-${OSTREE_FIT_OVERLAYS_PREFIX}$dtbo for it: only overlays built from the kernel tree (KERNEL_DEVICETREE) can be applied from overlays.txt when booting a FIT image. Select other overlays with FITCONF_FDT_OVERLAYS."
+                fi
+            done
+        fi
     fi
 }
+# fdtget lists the configurations of the FIT image for the check of overlays.txt. The recipe has no
+# do_configure, so only do_install's depends are staged in its sysroot, not DEPENDS.
+do_install[depends] += "${@'dtc-native:do_populate_sysroot' if d.getVar('KERNEL_IMAGETYPE') == 'fitImage' and d.getVar('OSTREE_FIT_OVERLAYS_PREFIX') else ''}"
 OSTREE_DTB_DEPENDS ?= "${@'virtual/dtb:do_deploy' if d.getVar('PREFERRED_PROVIDER_virtual/dtb') else ''}"
 do_install[depends] += "${OSTREE_DTB_DEPENDS}"
 # The FIT image of signed builds must be deployed before it is installed
